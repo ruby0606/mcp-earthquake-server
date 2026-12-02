@@ -36,9 +36,9 @@ The MCP Earthquake Server provides access to authoritative geophysical data:
 - **USGS** - Real-time earthquake feeds, ShakeMap data, and seismic hazard assessments
 - **IRIS** - Seismological waveform data and global station networks  
 - **GNSS Networks** - GPS displacement monitoring from Nevada Geodetic Laboratory and global networks
-- **Sentinel-1 SAR** - Satellite radar interferometry via Alaska Satellite Facility DAAC
+- **Sentinel-1 SAR** - Satellite radar interferometry via Alaska Satellite Facility DAAC (provider class only; not yet exposed as MCP tools)
 
-All integrations provide real-time access to scientific data for comprehensive earthquake monitoring.
+USGS, IRIS and GNSS data are available through the server's MCP tools and resources. See the main README for the full list.
 
 ---
 

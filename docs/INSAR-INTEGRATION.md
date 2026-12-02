@@ -1,5 +1,7 @@
 # InSAR Satellite Data Integration Guide
 
+> **Status:** InSAR access is implemented in `src/providers/insar-provider.ts`, but no MCP tools are registered for it yet. The capabilities below describe the provider class, not tools you can call from an MCP client.
+
 ## Overview
 
 The InSAR (Interferometric Synthetic Aperture Radar) provider integrates with the Alaska Satellite Facility Distributed Active Archive Center (ASF DAAC) to access Sentinel-1 SAR data for ground deformation analysis. This system enables detection of millimeter-scale surface movements related to earthquakes, volcanic activity, and other geophysical processes.
