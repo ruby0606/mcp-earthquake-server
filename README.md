@@ -66,7 +66,7 @@ npm start
 - **get-usgs-earthquakes** - Retrieve recent earthquakes from USGS real-time feeds
 - **search-usgs-earthquakes** - Search USGS earthquake database with custom parameters
 - **get-usgs-shakemap** - Retrieve ShakeMap data for specific earthquakes
-- **get-seismic-hazard** - Get probabilistic seismic hazard assessments (requires latitude, longitude, and a valid site class or VS30 value; coverage limited to USGS Design Maps regions)
+- **get-seismic-hazard** - Get USGS Design Maps ground-motion values (PGA, Ss, S1, SDS, SD1) for a US location; optional `siteClass` (A-E, default C) and `riskCategory` (I-IV, default II). Returns `structuredContent` as well as text.
 
 > **Note:** The hazard service returns explicit errors for invalid site classes or unsupported locations.
 
@@ -154,6 +154,8 @@ const catalog = await client.readResource(
 
 ### Resources
 
+Resources are registered as MCP resource templates on their path (`iris://catalog/{region}`, `gnss://stations/{network}`, `realtime://earthquakes/{hours}`, `usgs://earthquakes/{timeframe}`, `usgs://shakemap/{eventid}`), so they show up in `resources/templates/list`. Query-string parameters are optional and read from the URI.
+
 #### IRIS Earthquake Catalog
 - **URI Pattern**: `iris://catalog/{region}?starttime={start}&endtime={end}&minmag={minmag}`
 - **Description**: Access earthquake events from IRIS database
@@ -171,11 +173,11 @@ const catalog = await client.readResource(
   - `region`: Geographic region
 
 #### Real-time Earthquake Feed
-- **URI Pattern**: `realtime://earthquakes?magnitude={mag}&hours={hours}`
+- **URI Pattern**: `realtime://earthquakes/{hours}?magnitude={mag}` (e.g. `realtime://earthquakes/24?magnitude=3.0`)
 - **Description**: Latest earthquake activity from multiple networks
 - **Parameters**:
   - `magnitude`: Minimum magnitude (default: 2.5)
-  - `hours`: Time window in hours (default: 24)
+  - `hours`: Time window in hours, as the path segment (default: 24)
 
 ### Tools
 

@@ -10,7 +10,7 @@ import axios from 'axios';
 export interface USGSEarthquake {
   id: string;
   properties: {
-    mag: number;
+    mag: number | null; // USGS returns null for some events
     place: string;
     time: number;
     updated: number;
