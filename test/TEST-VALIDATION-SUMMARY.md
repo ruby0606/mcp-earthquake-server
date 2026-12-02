@@ -102,9 +102,9 @@ The MCP Earthquake Server provides:
 
 ### **Core Test Execution**
 ```bash
-npm test              # Core functionality tests
-npm run test:live     # Live data validation  
-npm run test:quality  # Anti-hallucination validation
+npm test              # Offline unit tests (no network) + server startup check
+npm run test:all      # All *.test.js files (some call live services)
+npm run test:live     # Live data validation
 ```
 
 ### **Data Source Testing**

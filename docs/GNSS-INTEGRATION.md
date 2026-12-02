@@ -48,6 +48,12 @@ The system includes 19 carefully selected reference stations representing major 
 - **Precision**: Millimeter-level positioning accuracy
 - **Temporal Resolution**: Daily solutions with sub-daily capabilities
 
+### How `monitor-gnss-displacement` Processes NGL Data
+- Downloads `https://geodesy.unr.edu/gps_timeseries/tenv3/IGS14/{STATION}.tenv3` for each station.
+- Parses it with `parseTenv3()`. Dates come from the MJD column, and each position is the integer part plus the fractional part (for example `u0 + up`), converted from meters to millimeters. Sigmas are converted to millimeters too.
+- Reports the **vertical** change between the first and last day in the requested window. The value is signed (uplift is positive, subsidence is negative), and a station is flagged when `|displacement| >= threshold`.
+- Skips stations with no data in the window.
+
 ### Displacement Analysis
 - **Time Series**: Continuous position monitoring since station inception
 - **Deformation Detection**: Threshold-based anomaly identification

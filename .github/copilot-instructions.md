@@ -43,24 +43,25 @@ This is a **production-ready** Model Context Protocol server providing AI system
 - `src/providers/insar-provider.ts` - Satellite radar interferometry data
 
 **Dependencies**:
-- @modelcontextprotocol/sdk@1.0.3 - MCP framework
-- axios@1.7.9 - HTTP client for API calls
+- @modelcontextprotocol/sdk@^1.17.3 - MCP framework
+- axios@^1.11.0 - HTTP client for API calls
 - zod@3.25.76 - Schema validation
 - TypeScript@5.9.2 - Type safety
 
 ### 🌐 GLOBAL CAPABILITIES:
 
-**10 Production Tools**:
+**7 Tools** (registered in `src/index.ts`):
 1. `get-usgs-earthquakes` - Real-time USGS earthquake feeds
 2. `search-usgs-earthquakes` - Custom earthquake database queries
 3. `get-usgs-shakemap` - Ground motion intensity data
 4. `analyze-seismic-activity` - Regional earthquake pattern analysis
-5. `get-seismic-hazard` - Probabilistic hazard assessments
-6. `monitor-gnss-displacement` - GPS station movement monitoring
-7. `analyze-insar-deformation` - Satellite radar deformation analysis
-8. `detect-rapid-deformation` - Anomalous ground movement detection
-9. `generate-interferogram` - SAR image processing
-10. `fetch-waveform` - Seismic waveform data retrieval
+5. `get-seismic-hazard` - USGS Design Maps ground-motion values (US only)
+6. `monitor-gnss-displacement` - GPS station movement monitoring (NGL tenv3, vertical, signed)
+7. `fetch-waveform` - Seismic waveform data retrieval
+
+`src/providers/insar-provider.ts` exists but is not exposed as tools yet.
+
+**Conventions**: IRIS FDSN `maxradius` is in degrees (convert km with `kmToDegrees`); NGL tenv3 positions are in meters (`parseTenv3` returns mm); use `numericStats`/`formatCoords` from `src/utils/format.ts` so empty results and null magnitudes never print Infinity/NaN. Run `npm test` (offline) before committing.
 
 **Global Coverage**: Supports all coordinates worldwide (-90/90 lat, -180/180 lon)
 **Data Sources**: IRIS, USGS, UNAVCO/EarthScope, ESA Sentinel-1, JAXA ALOS-2

@@ -27,7 +27,8 @@ npm run build
 
 2. **Test the installation:**
 ```bash
-npm start
+npm test     # offline unit tests + starts the server and lists its tools
+npm start    # runs the server over stdio
 ```
 
 3. **Configure your MCP client** (see [Developer Setup Guide](DEVELOPER-SETUP.md))
@@ -36,8 +37,8 @@ npm start
 -  **Global Coverage** - Worldwide monitoring
 -  **Real-time Data** - Live earthquake feeds and rapid analysis
 -  **Multi-source Integration** - IRIS + USGS + GNSS
-- 🛠 **10 Comprehensive Tools** - From basic queries to advanced analysis
--  **Production Ready** - Fully tested, validated, and documented
+- 🛠 **7 Tools, 5 Resources, 2 Prompts** - From basic queries to regional analysis
+-  **Tested** - Offline unit tests plus optional live-data test scripts
 
 ## Features
 
@@ -48,16 +49,18 @@ npm start
 - **Real-time Monitoring** - Latest earthquake activity, crustal deformation, and satellite observations with multi-source validation
 
 ###  Resources Available
-- `iris-catalog` - Access earthquake events from IRIS database
-- `gnss-stations` - GPS/GNSS station network information
-- `realtime-earthquakes` - Latest earthquake activity feed
-- `usgs-realtime` - USGS real-time earthquake feeds with multiple magnitude filters
-- `usgs-shakemap` - ShakeMap intensity and ground motion data for specific events
+| Name | URI template | Description |
+|------|--------------|-------------|
+| `iris-catalog` | `iris://catalog/{region}` | Earthquake events from the IRIS FDSN event service |
+| `gnss-stations` | `gnss://stations/{network}` | GPS/GNSS station network information |
+| `realtime-earthquakes` | `realtime://earthquakes/{hours}` | Latest earthquake activity (IRIS) for the past N hours |
+| `usgs-realtime` | `usgs://earthquakes/{timeframe}` | USGS real-time GeoJSON summary feeds |
+| `usgs-shakemap` | `usgs://shakemap/{eventid}` | ShakeMap intensity and ground motion for one event |
 
 ###  Tools Provided
 **Seismic Analysis:**
-- **analyze-seismic-activity** - Comprehensive seismic risk analysis for regions
-- **fetch-waveform** - Retrieve seismic waveform data for specific events
+- **analyze-seismic-activity** - Seismic activity statistics and a heuristic risk level for a region
+- **fetch-waveform** - Retrieve seismic waveform data from IRIS (needs Python, see Prerequisites)
 
 **Geodetic Monitoring:**
 - **monitor-gnss-displacement** - Monitor GPS stations for unusual crustal movements
@@ -68,7 +71,9 @@ npm start
 - **get-usgs-shakemap** - Retrieve ShakeMap data for specific earthquakes
 - **get-seismic-hazard** - Get USGS Design Maps ground-motion values (PGA, Ss, S1, SDS, SD1) for a US location; optional `siteClass` (A-E, default C) and `riskCategory` (I-IV, default II). Returns `structuredContent` as well as text.
 
-> **Note:** The hazard service returns explicit errors for invalid site classes or unsupported locations.
+> **Note:** The USGS Design Maps service only covers the United States and its territories. Other locations, or invalid inputs, return an error result (`isError: true`) that points to the GEM global hazard map instead.
+
+InSAR support (`src/providers/insar-provider.ts`) exists as a provider class but is **not yet exposed as MCP tools**. See [docs/INSAR-INTEGRATION.md](docs/INSAR-INTEGRATION.md).
 
 ###  Prompts
 - **earthquake-risk-assessment** - Generate comprehensive risk assessments
@@ -77,15 +82,15 @@ npm start
 ## Installation & Setup
 
 ### Prerequisites
-- Node.js 18+ 
-- TypeScript
+- Node.js 18+
 - MCP-compatible client (Claude Desktop, VS Code, etc.)
+- Only for `fetch-waveform`: Python 3 available as `python` on the PATH, with `pip install obspy numpy requests` (used by `miniseed_parser.py`)
 
 ### Installation
 1. Clone and install dependencies:
 ```bash
-git clone <repository-url>
-cd MCP
+git clone https://github.com/ruby0606/mcp-earthquake-server.git
+cd mcp-earthquake-server
 npm install
 ```
 
@@ -109,7 +114,7 @@ Add to your Claude Desktop configuration file (`%APPDATA%\\Claude\\claude_deskto
   "mcpServers": {
     "earthquake-data": {
       "command": "node",
-      "args": ["C:\\path\\to\\your\\MCP\\dist\\index.js"]
+      "args": ["C:\\path\\to\\mcp-earthquake-server\\dist\\index.js"]
     }
   }
 }
@@ -142,12 +147,26 @@ await monitorGnssDisplacement({
 });
 ```
 
-### Fetch Earthquake Catalog
+### Search the USGS Catalog
 ```typescript
-// Get recent earthquakes in Chile
-const catalog = await client.readResource(
-  "iris://catalog/chile?starttime=2024-01-01T00:00:00Z&endtime=2024-01-31T23:59:59Z&minmag=4.0"
-);
+// M4+ earthquakes within 300 km of Santiago, Chile in January 2024
+await client.callTool({
+  name: "search-usgs-earthquakes",
+  arguments: {
+    startTime: "2024-01-01",
+    endTime: "2024-01-31",
+    latitude: -33.45,
+    longitude: -70.66,
+    maxRadiusKm: 300,
+    minMagnitude: 4.0
+  }
+});
+```
+
+### Read a Resource
+```typescript
+// USGS M4.5+ earthquakes from the past week
+const feed = await client.readResource({ uri: "usgs://earthquakes/week?magnitude=4.5" });
 ```
 
 ## API Reference
@@ -158,12 +177,12 @@ Resources are registered as MCP resource templates on their path (`iris://catalo
 
 #### IRIS Earthquake Catalog
 - **URI Pattern**: `iris://catalog/{region}?starttime={start}&endtime={end}&minmag={minmag}`
-- **Description**: Access earthquake events from IRIS database
+- **Description**: Access earthquake events from the IRIS FDSN event service
 - **Parameters**:
-  - `region`: Geographic region (optional)
-  - `starttime`: ISO datetime string
-  - `endtime`: ISO datetime string  
-  - `minmag`: Minimum magnitude threshold
+  - `region`: Label for the request. It is **not** sent to IRIS as a filter, so results are global.
+  - `starttime`: ISO datetime string (default: 30 days ago)
+  - `endtime`: ISO datetime string (default: now)
+  - `minmag`: Minimum magnitude threshold (default: 4.0)
 
 #### GNSS Station Network
 - **URI Pattern**: `gnss://stations/{network}?region={region}`
@@ -179,6 +198,17 @@ Resources are registered as MCP resource templates on their path (`iris://catalo
   - `magnitude`: Minimum magnitude (default: 2.5)
   - `hours`: Time window in hours, as the path segment (default: 24)
 
+#### USGS Real-time Earthquakes
+- **URI Pattern**: `usgs://earthquakes/{timeframe}?magnitude={magnitude}` (e.g. `usgs://earthquakes/day?magnitude=2.5`)
+- **Parameters**:
+  - `timeframe`: `hour`, `day`, `week` or `month`
+  - `magnitude`: `significant`, `all`, `4.5`, `2.5` or `1.0` (default: `all`)
+- Returns the raw USGS GeoJSON FeatureCollection. Note that USGS can report `mag: null` for some events.
+
+#### USGS ShakeMap
+- **URI Pattern**: `usgs://shakemap/{eventid}` (e.g. `usgs://shakemap/us6000jllz`)
+- Returns event details plus any ShakeMap contours and station data that USGS publishes for the event.
+
 ### Tools
 
 #### Analyze Seismic Activity
@@ -192,7 +222,7 @@ Comprehensive earthquake risk analysis including:
 **Parameters**:
 - `latitude`: Region center latitude
 - `longitude`: Region center longitude  
-- `radius`: Analysis radius in kilometers (default: 100)
+- `radius`: Analysis radius in kilometers (default: 100). It is converted to degrees for the IRIS `maxradius` parameter (1° ≈ 111.2 km).
 - `timeWindow`: Time window in days (default: 30)
 - `minMagnitude`: Minimum earthquake magnitude (default: 3.0)
 
@@ -215,6 +245,40 @@ Check GNSS stations for unusual crustal movements that might indicate seismic ac
 - `threshold`: Displacement threshold in millimeters (default: 5.0)
 - `timeWindow`: Time window in days (default: 7)
 
+**How it works**: For each station, it downloads the Nevada Geodetic Laboratory daily time series (`.tenv3`, IGS14 frame), converts positions from meters to millimeters, and reports the **vertical** change between the first and last day in the window. Displacement is signed (uplift is positive, subsidence is negative), and a station is flagged when `|displacement| >= threshold`. Stations with no data in the window are skipped.
+
+#### Get USGS Earthquakes
+Recent earthquakes from the USGS real-time summary feeds.
+
+**Parameters**:
+- `timeframe`: `hour`, `day`, `week` or `month` (default: `day`)
+- `magnitude`: `significant`, `all`, `4.5`, `2.5` or `1.0` (default: `all`)
+
+#### Search USGS Earthquakes
+Query the USGS ComCat catalog (FDSN event service).
+
+**Parameters** (all optional except `limit`, which has a default):
+- `startTime`, `endTime`: dates (`YYYY-MM-DD`) or ISO datetimes
+- `minLatitude`, `maxLatitude`, `minLongitude`, `maxLongitude`: bounding box
+- `latitude`, `longitude`, `maxRadiusKm`: circle search, radius in km
+- `minMagnitude`, `maxMagnitude`
+- `limit`: maximum results (default: 100, max: 20000)
+
+The "Top Results" list shows the 15 largest events among the results.
+
+#### Get USGS ShakeMap
+**Parameters**: `eventId` - USGS event ID (e.g. `us6000jllz`)
+
+#### Get Seismic Hazard
+Design ground-motion values from the USGS Design Maps service (ASCE 7-16).
+
+**Parameters**:
+- `latitude`, `longitude`: location (United States and territories only)
+- `siteClass`: `A`-`E` (default: `C`)
+- `riskCategory`: `I`-`IV` (default: `II`)
+
+**Returns**: PGA, Ss, S1, SDS, SD1, Fa, Fv and TL as text, and the same values as `structuredContent`. These are long-term design values, not a short-term forecast.
+
 ## Data Processing & Analysis
 
 ### Earthquake Catalog Analysis
@@ -230,7 +294,7 @@ Check GNSS stations for unusual crustal movements that might indicate seismic ac
 - **Co-seismic and post-seismic deformation** correlation
 
 ### Risk Assessment Methodology
-The server uses multiple factors to assess seismic risk:
+`analyze-seismic-activity` assigns a heuristic risk level from a simple score. It has not been backtested or calibrated, so treat it as a summary of recent activity, not a probability. The score uses:
 
 1. **Recent large earthquakes** (M≥6.0)
 2. **Seismic activity rates** (events per day)
@@ -263,12 +327,20 @@ Risk levels: `low` | `moderate` | `high` | `critical`
 ### Project Structure
 ```
 src/
-├── index.ts                 # Main MCP server
+├── index.ts                    # MCP server: resources, tools and prompts
 ├── providers/
-│   ├── iris-provider.ts     # IRIS data interface
-│   └── gnss-provider.ts     # GNSS data interface
-└── analyzers/
-    └── earthquake-analyzer.ts # Analysis engine
+│   ├── iris-provider.ts        # IRIS FDSN event/station/dataselect
+│   ├── usgs-provider.ts        # USGS feeds, ComCat search, ShakeMap, Design Maps
+│   ├── gnss-provider.ts        # NGL station metadata and tenv3 time series
+│   └── insar-provider.ts       # InSAR (not yet exposed as tools)
+├── analyzers/
+│   └── earthquake-analyzer.ts  # Statistics and heuristic risk level
+├── config/
+│   └── scientific-constants.ts # Thresholds and defaults
+├── services/                   # Standalone helpers (not used by index.ts)
+└── utils/
+    └── format.ts               # Coordinate formatting and safe statistics
+miniseed_parser.py              # Python helper used by fetch-waveform
 ```
 
 ### Building
@@ -280,9 +352,13 @@ npm run start    # Production mode
 
 ### Testing
 ```bash
-npm run test     # Run test suite (when implemented)
-npm run lint     # Check code style
+npm test                  # Build, then run offline unit tests (test/unit.test.js, test/earthquake-analyzer.test.js)
+npm run test:all          # All node:test files (*.test.js); some call live services
+npm run test:live         # Live data validation against real APIs
+npm run test:integration  # MCP integration tests
 ```
+
+`npm test` needs no network access. It also starts the built server over stdio and checks that the tools and resource templates are registered. The other `test:*` scripts and the `test/test-*.js` scripts call live USGS, IRIS, NGL or InSAR services, so they can fail when those services are slow or unreachable.
 
 ## Contributing
 
@@ -329,7 +405,7 @@ When using data from this server in research or publications, please include app
 ### ** Data Freshness**
 
 - **USGS**: Real-time to 5-minute updates
-- **IRIS**: Near real-time to several hours  
+- **IRIS**: Near real-time to several hours. Note that the IRIS FDSN *event* service (used by `iris-catalog`, `realtime-earthquakes` and `analyze-seismic-activity`) may be retired; if those return errors, use the USGS tools instead.
 - **GNSS**: Daily to weekly updates
 
 ## License

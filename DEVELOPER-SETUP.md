@@ -116,21 +116,22 @@ const recentEarthquakes = await client.callTool({
 ### Geodetic Monitoring  
 - **`monitor-gnss-displacement`** - Monitor GPS stations for crustal movements
 
-### Satellite Analysis
-- **`detect-rapid-deformation`** - Detect anomalous ground movements
-- **`generate-interferogram`** - Create SAR interferograms
-
 ### Real-time Data
 - **`get-usgs-earthquakes`** - Recent earthquake feeds with magnitude filters
 - **`search-usgs-earthquakes`** - Custom earthquake database searches
 - **`get-usgs-shakemap`** - ShakeMap intensity data for specific events
-- **`get-seismic-hazard`** - Probabilistic seismic hazard assessments
+- **`get-seismic-hazard`** - USGS Design Maps ground-motion values (PGA, Ss, S1, SDS, SD1) for US locations; optional `siteClass` and `riskCategory`
 
 ### Resources
 - **`iris-catalog`** - IRIS earthquake catalog access
 - **`gnss-stations`** - GNSS station network information
 - **`realtime-earthquakes`** - Live earthquake feeds
 - **`usgs-realtime`** - USGS real-time earthquake data
+- **`usgs-shakemap`** - ShakeMap data for one event
+
+Resources are MCP resource templates (`iris://catalog/{region}`, `gnss://stations/{network}`, `realtime://earthquakes/{hours}`, `usgs://earthquakes/{timeframe}`, `usgs://shakemap/{eventid}`). See the README for parameters.
+
+InSAR has a provider class (`src/providers/insar-provider.ts`) but no MCP tools yet.
 
 ## 💡 Usage Examples
 
@@ -145,21 +146,6 @@ const tokyoAnalysis = await client.callTool({
     radius: 200,
     timeWindow: 30,
     minMagnitude: 3.0
-  }
-});
-```
-
-### Global Deformation Monitoring
-```javascript
-// Monitor rapid deformation globally
-const globalDeformation = await client.callTool({
-  name: "detect-rapid-deformation", 
-  arguments: {
-    north: 60,
-    south: -60,
-    east: 180,
-    west: -180,
-    velocityThreshold: 15
   }
 });
 ```
