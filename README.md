@@ -46,7 +46,7 @@ npm start    # runs the server over stdio
 - **IRIS (Incorporated Research Institutions for Seismology)** - Earthquake catalogs, waveform data, and station information
 - **GNSS Networks** - GPS/GNSS station displacement measurements from UNAVCO, Nevada Geodetic Laboratory, and other providers
 - **USGS Earthquake Hazards Program** - Real-time earthquake feeds, ShakeMap data, and seismic hazard assessments
-- **Real-time Monitoring** - Latest earthquake activity, crustal deformation, and satellite observations with multi-source validation
+- **Real-time Monitoring** - Latest earthquake activity and GNSS crustal deformation
 
 ###  Resources Available
 | Name | URI template | Description |
@@ -121,7 +121,19 @@ Add to your Claude Desktop configuration file (`%APPDATA%\\Claude\\claude_deskto
 ```
 
 #### VS Code
-The server includes VS Code configuration in `.vscode/settings.json`.
+Add a `.vscode/mcp.json` file to your workspace (this repo does not ship one):
+
+```json
+{
+  "servers": {
+    "earthquake-data": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${workspaceFolder}/dist/index.js"]
+    }
+  }
+}
+```
 
 ## Usage Examples
 
