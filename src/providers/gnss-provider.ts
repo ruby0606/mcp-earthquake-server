@@ -86,9 +86,56 @@ export interface MonitoringOptions {
   stationIds?: string[];
 }
 
+/** Days between the Modified Julian Date epoch (1858-11-17) and the Unix epoch. */
+const MJD_UNIX_EPOCH = 40587;
+
+/**
+ * Parse a Nevada Geodetic Laboratory .tenv3 file into daily samples for one
+ * component. Values and errors are returned in millimeters; timestamps are
+ * ISO dates (YYYY-MM-DD) derived from the MJD column.
+ */
+export function parseTenv3(
+  text: string,
+  component: "north" | "east" | "up"
+): Array<{ timestamp: string; value: number; error: number; quality: string }> {
+  // [integer part column, fractional part column, sigma column]
+  const cols = {
+    east: [7, 8, 14],
+    north: [9, 10, 15],
+    up: [11, 12, 16]
+  }[component];
+
+  const rows: Array<{ timestamp: string; value: number; error: number; quality: string }> = [];
+  for (const rawLine of text.split("\n")) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("site") || line.startsWith("#") || line.startsWith("%")) continue;
+    const fields = line.split(/\s+/);
+    if (fields.length < 17) continue;
+
+    const mjd = parseFloat(fields[3]);
+    const whole = parseFloat(fields[cols[0]]);
+    const frac = parseFloat(fields[cols[1]]);
+    const sigma = parseFloat(fields[cols[2]]);
+    if (![mjd, whole, frac, sigma].every(Number.isFinite)) continue;
+
+    const timestamp = new Date((mjd - MJD_UNIX_EPOCH) * 86400000).toISOString().split("T")[0];
+    const value = (whole + frac) * 1000; // m -> mm
+    const error = sigma * 1000; // m -> mm
+    const quality = error < 0.5 ? "excellent" : error < 1.0 ? "good" : error < 2.0 ? "fair" : "poor";
+
+    rows.push({
+      timestamp,
+      value: parseFloat(value.toFixed(3)),
+      error: parseFloat(error.toFixed(3)),
+      quality
+    });
+  }
+  return rows;
+}
+
 export class GnssDataProvider {
   private readonly unavcoUrl = "https://www.unavco.org/data/gps-gnss";
-  private readonly nglUrl = "http://geodesy.unr.edu/gps_timeseries";
+  private readonly nglUrl = "https://geodesy.unr.edu/gps_timeseries";
   private readonly jplUrl = "https://sideshow.jpl.nasa.gov/post/series";
   
   // Regional GNSS networks
@@ -487,55 +534,15 @@ export class GnssDataProvider {
         timeout: 30000
       });
 
-      // Parse NGL tenv3 format
-      // Format: YYYY-MM-DD doy MJD X(mm) Y(mm) Z(mm) Xsig Ysig Zsig corrXY corrXZ corrYZ
-      const lines = response.data.split('\n').filter((line: string) => 
-        line.trim() && !line.startsWith('#') && !line.startsWith('%')
-      );
-
-      const data = [];
+      // Parse NGL tenv3 format (see https://geodesy.unr.edu/gps_timeseries/README_tenv3.txt).
+      // Columns are whitespace separated and positions are in METERS:
+      // site YYMMMDD yyyy.yyyy MJD week d reflon e0 east n0 north u0 up ant sig_e sig_n sig_u ...
       const requestedStart = new Date(startDate);
       const requestedEnd = new Date(endDate);
-
-      for (const line of lines) {
-        const fields = line.trim().split(/\s+/);
-        if (fields.length >= 9) {
-          const date = new Date(fields[0]);
-          
-          // Filter by requested date range
-          if (date >= requestedStart && date <= requestedEnd) {
-            let value: number;
-            let error: number;
-            
-            // Extract the requested component
-            switch (component) {
-              case "north":
-                value = parseFloat(fields[4]); // Y component
-                error = parseFloat(fields[7]); // Ysig
-                break;
-              case "east":
-                value = parseFloat(fields[3]); // X component  
-                error = parseFloat(fields[6]); // Xsig
-                break;
-              case "up":
-                value = parseFloat(fields[5]); // Z component
-                error = parseFloat(fields[8]); // Zsig
-                break;
-              default:
-                continue;
-            }
-
-            const quality = error < 0.5 ? "excellent" : error < 1.0 ? "good" : error < 2.0 ? "fair" : "poor";
-
-            data.push({
-              timestamp: fields[0],
-              value: parseFloat(value.toFixed(3)),
-              error: parseFloat(error.toFixed(3)),
-              quality
-            });
-          }
-        }
-      }
+      const data = parseTenv3(response.data, component).filter((row) => {
+        const date = new Date(row.timestamp);
+        return date >= requestedStart && date <= requestedEnd;
+      });
 
       if (data.length === 0) {
         throw new Error(`No GNSS data found for station ${stationId} in the requested time period`);

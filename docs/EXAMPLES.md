@@ -8,7 +8,7 @@ This document provides practical examples of how to use the MCP server for earth
 
 **Query recent earthquakes in California:**
 ```
-Resource: realtime://earthquakes?magnitude=3.0&hours=24
+Resource: realtime://earthquakes/24?magnitude=3.0
 ```
 
 **Sample Response:**
@@ -237,7 +237,7 @@ The server automatically works in VS Code with the included `.vscode/settings.js
 ## 🔄 Workflow Integration
 
 ### Daily Monitoring Routine
-1. **Check Real-time Feed**: `realtime://earthquakes?magnitude=2.5&hours=24`
+1. **Check Real-time Feed**: `realtime://earthquakes/24?magnitude=2.5`
 2. **Review GNSS Alerts**: Run displacement monitoring for regions of interest
 3. **Analyze Patterns**: Use analysis tools for significant activity
 4. **Generate Reports**: Create risk assessments for stakeholders

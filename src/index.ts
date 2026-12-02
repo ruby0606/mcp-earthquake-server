@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { IrisDataProvider } from "./providers/iris-provider.js";
@@ -15,6 +15,7 @@ import {
   VALIDATION,
   GEOGRAPHIC_LIMITS
 } from "./config/scientific-constants.js";
+import { formatCoords, numericStats, pathSegments } from "./utils/format.js";
 
 /**
  * MCP Server for IRIS Seismological, GNSS, and USGS Earthquake Data
@@ -49,7 +50,7 @@ const analyzer = new EarthquakeAnalyzer();
 // IRIS Earthquake Catalog
 server.registerResource(
   "iris-catalog",
-  "iris://catalog/{region}?starttime={start}&endtime={end}&minmag={minmag}",
+  new ResourceTemplate("iris://catalog/{region}", { list: undefined }),
   {
     title: "IRIS Earthquake Catalog",
     description: "Access earthquake events from IRIS (Incorporated Research Institutions for Seismology)",
@@ -58,7 +59,7 @@ server.registerResource(
   async (uri) => {
     const url = new URL(uri.href);
     const params = new URLSearchParams(url.search);
-    const region = url.pathname.split('/')[2];
+    const region = pathSegments(url)[0];
     const start = params.get('starttime') || new Date(Date.now() - ANALYSIS_DEFAULTS.STANDARD_TIME_WINDOW * 24 * 60 * 60 * 1000).toISOString();
     const end = params.get('endtime') || new Date().toISOString();
     const minmag = params.get('minmag') || MAGNITUDE_THRESHOLDS.MODERATE_IMPACT.toString();
@@ -83,7 +84,7 @@ server.registerResource(
 // GNSS Station Data
 server.registerResource(
   "gnss-stations",
-  "gnss://stations/{network}?region={region}",
+  new ResourceTemplate("gnss://stations/{network}", { list: undefined }),
   {
     title: "GNSS Station Network",
     description: "GPS/GNSS station information and current status",
@@ -92,7 +93,7 @@ server.registerResource(
   async (uri) => {
     const url = new URL(uri.href);
     const params = new URLSearchParams(url.search);
-    const network = url.pathname.split('/')[2];
+    const network = pathSegments(url)[0];
     const region = params.get('region');
     
     const stations = await gnssProvider.getStations(network, region || undefined);
@@ -110,7 +111,7 @@ server.registerResource(
 // Real-time Earthquake Feed
 server.registerResource(
   "realtime-earthquakes",
-  "realtime://earthquakes?magnitude={mag}&hours={hours}",
+  new ResourceTemplate("realtime://earthquakes/{hours}", { list: undefined }),
   {
     title: "Real-time Earthquake Feed",
     description: "Latest earthquake activity from multiple networks",
@@ -120,11 +121,11 @@ server.registerResource(
     const url = new URL(uri.href);
     const params = new URLSearchParams(url.search);
     const mag = params.get('magnitude') || MAGNITUDE_THRESHOLDS.LOCAL_SIGNIFICANCE.toString();
-    const hours = params.get('hours') || "24";
+    const hours = pathSegments(url)[0] || params.get('hours') || "24";
     
     const recentQuakes = await irisProvider.getRealtimeEarthquakes({
       minMagnitude: parseFloat(mag),
-      timeWindow: parseInt(hours)
+      timeWindow: parseInt(hours, 10) || 24
     });
     
     return {
@@ -141,7 +142,7 @@ server.registerResource(
 // USGS Real-time Earthquakes Resource
 server.registerResource(
   "usgs-realtime",
-  "usgs://earthquakes/{timeframe}?magnitude={magnitude}",
+  new ResourceTemplate("usgs://earthquakes/{timeframe}", { list: undefined }),
   {
     title: "USGS Real-time Earthquakes",
     description: "Real-time earthquake data from USGS feeds",
@@ -150,9 +151,15 @@ server.registerResource(
   async (uri) => {
     const url = new URL(uri.href);
     const params = new URLSearchParams(url.search);
-    const timeframe = url.pathname.split('/')[2] as 'hour' | 'day' | 'week' | 'month';
-    const magnitude = (params.get('magnitude') || 'all') as 'significant' | 'all' | '4.5' | '2.5' | '1.0';
-    
+    const timeframe = pathSegments(url)[0] || 'day';
+    const magnitude = params.get('magnitude') || 'all';
+    if (!['hour', 'day', 'week', 'month'].includes(timeframe)) {
+      throw new Error(`Invalid timeframe "${timeframe}". Use hour, day, week or month.`);
+    }
+    if (!['significant', 'all', '4.5', '2.5', '1.0'].includes(magnitude)) {
+      throw new Error(`Invalid magnitude "${magnitude}". Use significant, all, 4.5, 2.5 or 1.0.`);
+    }
+
     const earthquakes = await usgsProvider.getEarthquakes(magnitude, timeframe);
     
     return {
@@ -168,14 +175,14 @@ server.registerResource(
 // USGS ShakeMap Resource
 server.registerResource(
   "usgs-shakemap",
-  "usgs://shakemap/{eventid}",
+  new ResourceTemplate("usgs://shakemap/{eventid}", { list: undefined }),
   {
     title: "USGS ShakeMap Data",
     description: "ShakeMap intensity and ground motion data for specific earthquakes",
     mimeType: "application/json"
   },
   async (uri) => {
-    const eventId = uri.href.split('/').pop() || '';
+    const eventId = pathSegments(new URL(uri.href))[0] || '';
     const shakeMapData = await usgsProvider.getShakeMap(eventId);
     
     return {
@@ -336,7 +343,9 @@ server.registerTool(
         timeWindow
       });
 
-      const alerts = displacements.filter((d: DisplacementMeasurement) => d.displacement > threshold);
+      // Displacement is signed (uplift > 0, subsidence < 0); both directions count.
+      const alerts = displacements.filter((d: DisplacementMeasurement) => Math.abs(d.displacement) >= threshold);
+      const absStats = numericStats(displacements.map((d: DisplacementMeasurement) => Math.abs(d.displacement)));
 
       return {
         content: [{
@@ -351,21 +360,21 @@ server.registerTool(
 
 ### Displacement Summary
 ${displacements.slice(0, 10).map((d: DisplacementMeasurement) => 
-  `- **${d.stationId}:** ${d.displacement.toFixed(2)}mm ${d.displacement > threshold ? '⚠️' : '✅'} (${d.direction})`
+  `- **${d.stationId}:** ${d.displacement.toFixed(2)}mm ${Math.abs(d.displacement) >= threshold ? '⚠️' : '✅'} (${d.direction})`
 ).join('\n')}
 
 ${alerts.length > 0 ? `
 ### ⚠️ High Displacement Alerts
 ${alerts.map((a: DisplacementMeasurement) => 
   `- **${a.stationId}:** ${a.displacement.toFixed(2)}mm displacement ${a.direction}
-    Location: ${a.latitude.toFixed(4)}°${a.latitude >= 0 ? 'N' : 'S'}, ${Math.abs(a.longitude).toFixed(4)}°${a.longitude >= 0 ? 'E' : 'W'}
+    Location: ${formatCoords(a.latitude, a.longitude, 4)}
     Last Update: ${a.timestamp}`
 ).join('\n\n')}
 ` : '### ✅ No significant displacements detected'}
 
 ### Analysis
-- **Average Displacement:** ${(displacements.reduce((sum: number, d: DisplacementMeasurement) => sum + d.displacement, 0) / displacements.length).toFixed(2)}mm
-- **Max Displacement:** ${Math.max(...displacements.map((d: DisplacementMeasurement) => d.displacement)).toFixed(2)}mm
+${absStats ? `- **Average |Displacement|:** ${absStats.mean.toFixed(2)}mm
+- **Max |Displacement|:** ${absStats.max.toFixed(2)}mm` : '- No station returned data for this window'}
 - **Trending Direction:** ${displacements[0]?.trending || 'Stable'}`
         }]
       };
@@ -394,8 +403,11 @@ server.registerTool(
   },
   async ({ timeframe, magnitude }) => {
     try {
-      const earthquakes = await usgsProvider.getEarthquakes(timeframe, magnitude);
-      const significantEvents = earthquakes.features.filter(eq => eq.properties.mag >= MAGNITUDE_THRESHOLDS.SIGNIFICANT);
+      const earthquakes = await usgsProvider.getEarthquakes(magnitude, timeframe);
+      const significantEvents = earthquakes.features.filter(eq => (eq.properties.mag ?? -Infinity) >= MAGNITUDE_THRESHOLDS.SIGNIFICANT);
+      const magStats = numericStats(earthquakes.features.map(eq => eq.properties.mag));
+      const depthStats = numericStats(earthquakes.features.map(eq => eq.geometry.coordinates[2]));
+      const feltStats = numericStats(earthquakes.features.map(eq => eq.properties.felt ?? 0));
       const recentEvents = earthquakes.features.slice(0, 10);
 
       return {
@@ -408,24 +420,24 @@ server.registerTool(
 **Total Events:** ${earthquakes.features.length}
 **Significant Events (M≥5.0):** ${significantEvents.length}
 
-### Recent Significant Events
+### Most Recent Events
 ${recentEvents.map(eq => {
   const date = new Date(eq.properties.time).toISOString().split('T')[0];
-  const coords = `${eq.geometry.coordinates[1].toFixed(3)}°N, ${Math.abs(eq.geometry.coordinates[0]).toFixed(3)}°${eq.geometry.coordinates[0] < 0 ? 'W' : 'E'}`;
+  const coords = formatCoords(eq.geometry.coordinates[1], eq.geometry.coordinates[0], 3);
   const depth = `${eq.geometry.coordinates[2].toFixed(1)}km`;
   const alert = eq.properties.alert ? ` (${eq.properties.alert.toUpperCase()} alert)` : '';
   const felt = eq.properties.felt ? ` - ${eq.properties.felt} reports` : '';
   
   return `- **M${eq.properties.mag}** ${eq.properties.place}
     - **Date:** ${date} | **Depth:** ${depth} | **Coords:** ${coords}${alert}${felt}
-    - **Status:** ${eq.properties.status} | **Network:** ${eq.properties.net.toUpperCase()}${eq.properties.tsunami ? ' | 🌊 Tsunami' : ''}`;
+    - **Status:** ${eq.properties.status} | **Network:** ${(eq.properties.net || 'unknown').toUpperCase()}${eq.properties.tsunami ? ' | 🌊 Tsunami' : ''}`;
 }).join('\n\n')}
 
 ### Summary Statistics
-- **Largest Event:** M${Math.max(...earthquakes.features.map(eq => eq.properties.mag)).toFixed(1)}
-- **Average Magnitude:** M${(earthquakes.features.reduce((sum, eq) => sum + eq.properties.mag, 0) / earthquakes.features.length).toFixed(1)}
-- **Shallowest Event:** ${Math.min(...earthquakes.features.map(eq => eq.geometry.coordinates[2])).toFixed(1)}km depth
-- **Most Felt Event:** ${Math.max(...earthquakes.features.map(eq => eq.properties.felt || 0))} reports
+${magStats ? `- **Largest Event:** M${magStats.max.toFixed(1)}
+- **Average Magnitude:** M${magStats.mean.toFixed(1)}` : '- No events with a reported magnitude'}
+${depthStats ? `- **Shallowest Event:** ${depthStats.min.toFixed(1)}km depth` : ''}
+${feltStats ? `- **Most Felt Event:** ${feltStats.max} reports` : ''}
 
 ${significantEvents.length > 0 ? `
 ### ⚠️ Notable Activity
@@ -476,7 +488,11 @@ server.registerTool(
     try {
       const searchResults = await usgsProvider.searchEarthquakes(params);
       const totalEvents = searchResults.features.length;
-      const avgMagnitude = totalEvents > 0 ? searchResults.features.reduce((sum, eq) => sum + eq.properties.mag, 0) / totalEvents : 0;
+      const magStats = numericStats(searchResults.features.map(eq => eq.properties.mag));
+      const depthStats = numericStats(searchResults.features.map(eq => eq.geometry.coordinates[2]));
+      const topByMagnitude = [...searchResults.features]
+        .sort((a, b) => (b.properties.mag ?? -Infinity) - (a.properties.mag ?? -Infinity))
+        .slice(0, 15);
 
       return {
         content: [{
@@ -486,17 +502,17 @@ server.registerTool(
 **Search Parameters:**
 ${params.startTime ? `- **Start Time:** ${params.startTime}` : ''}
 ${params.endTime ? `- **End Time:** ${params.endTime}` : ''}
-${params.minMagnitude ? `- **Min Magnitude:** M${params.minMagnitude}` : ''}
-${params.maxMagnitude ? `- **Max Magnitude:** M${params.maxMagnitude}` : ''}
-${params.latitude && params.longitude ? `- **Center:** ${params.latitude.toFixed(3)}°N, ${Math.abs(params.longitude).toFixed(3)}°${params.longitude < 0 ? 'W' : 'E'}` : ''}
+${params.minMagnitude !== undefined ? `- **Min Magnitude:** M${params.minMagnitude}` : ''}
+${params.maxMagnitude !== undefined ? `- **Max Magnitude:** M${params.maxMagnitude}` : ''}
+${params.latitude !== undefined && params.longitude !== undefined ? `- **Center:** ${formatCoords(params.latitude, params.longitude, 3)}` : ''}
 ${params.maxRadiusKm ? `- **Radius:** ${params.maxRadiusKm}km` : ''}
 
 **Results:** ${totalEvents} earthquakes found
 
 ### Top Results by Magnitude
-${searchResults.features.slice(0, 15).sort((a, b) => b.properties.mag - a.properties.mag).map((eq, index) => {
+${topByMagnitude.map((eq, index) => {
   const date = new Date(eq.properties.time).toISOString().split('T')[0];
-  const coords = `${eq.geometry.coordinates[1].toFixed(3)}°N, ${Math.abs(eq.geometry.coordinates[0]).toFixed(3)}°${eq.geometry.coordinates[0] < 0 ? 'W' : 'E'}`;
+  const coords = formatCoords(eq.geometry.coordinates[1], eq.geometry.coordinates[0], 3);
   
   return `${index + 1}. **M${eq.properties.mag}** - ${eq.properties.place}
    **Date:** ${date} | **Depth:** ${eq.geometry.coordinates[2].toFixed(1)}km | **Coords:** ${coords}`;
@@ -504,9 +520,9 @@ ${searchResults.features.slice(0, 15).sort((a, b) => b.properties.mag - a.proper
 
 ### Search Summary
 - **Total Events:** ${totalEvents}
-- **Average Magnitude:** M${avgMagnitude.toFixed(1)}
-- **Magnitude Range:** M${Math.min(...searchResults.features.map(eq => eq.properties.mag)).toFixed(1)} - M${Math.max(...searchResults.features.map(eq => eq.properties.mag)).toFixed(1)}
-- **Depth Range:** ${Math.min(...searchResults.features.map(eq => eq.geometry.coordinates[2])).toFixed(1)}km - ${Math.max(...searchResults.features.map(eq => eq.geometry.coordinates[2])).toFixed(1)}km
+${magStats ? `- **Average Magnitude:** M${magStats.mean.toFixed(1)}
+- **Magnitude Range:** M${magStats.min.toFixed(1)} - M${magStats.max.toFixed(1)}` : ''}
+${depthStats ? `- **Depth Range:** ${depthStats.min.toFixed(1)}km - ${depthStats.max.toFixed(1)}km` : ''}
 
 ${totalEvents >= params.limit ? `\n⚠️ Results limited to ${params.limit} events. Use more specific search criteria for complete results.` : ''}
 
@@ -550,7 +566,7 @@ server.registerTool(
 **Event ID:** ${shakeMap.eventId}
 **Event:** M${shakeMap.magnitude} ${shakeMap.location}
 **Time:** ${new Date(shakeMap.eventTime).toLocaleString()}
-**Coordinates:** ${shakeMap.latitude.toFixed(4)}°N, ${Math.abs(shakeMap.longitude).toFixed(4)}°${shakeMap.longitude < 0 ? 'W' : 'E'}
+**Coordinates:** ${formatCoords(shakeMap.latitude, shakeMap.longitude, 4)}
 **Depth:** ${shakeMap.depth.toFixed(1)}km
 
 ### Intensity Information
@@ -561,7 +577,7 @@ server.registerTool(
 ${maxStation ? `
 ### Highest Intensity Station
 - **Station:** ${maxStation.name} (${maxStation.stationId})
-- **Location:** ${maxStation.latitude.toFixed(4)}°N, ${Math.abs(maxStation.longitude).toFixed(4)}°${maxStation.longitude < 0 ? 'W' : 'E'}
+- **Location:** ${formatCoords(maxStation.latitude, maxStation.longitude, 4)}
 - **Intensity:** ${maxStation.intensity} MMI
 - **Peak Ground Acceleration:** ${maxStation.peakGroundAcceleration}g
 - **Peak Ground Velocity:** ${maxStation.peakGroundVelocity} cm/s
@@ -573,7 +589,7 @@ ${shakeMap.contourData?.map(contour =>
 ).join('\n') || 'No contour data available'}
 
 ### Ground Motion Summary
-${shakeMap.stationData ? `
+${shakeMap.stationData && shakeMap.stationData.length > 0 ? `
 **Station Statistics:**
 - **Average Intensity:** ${(shakeMap.stationData.reduce((sum, s) => sum + s.intensity, 0) / shakeMap.stationData.length).toFixed(1)} MMI
 - **Max PGA:** ${Math.max(...shakeMap.stationData.map(s => s.peakGroundAcceleration)).toFixed(2)}g
@@ -607,39 +623,52 @@ server.registerTool(
   "get-seismic-hazard",
   {
     title: "Get USGS Seismic Hazard Assessment",
-    description: "Retrieve probabilistic seismic hazard assessment for a location",
+    description: "Retrieve design ground-motion values (PGA, Ss, S1, SDS, SD1) from the USGS Design Maps service for a US location. Long-term hazard only; this is not a short-term forecast.",
     inputSchema: {
       latitude: z.number().min(GEOGRAPHIC_LIMITS.LATITUDE_MIN).max(GEOGRAPHIC_LIMITS.LATITUDE_MAX).describe("Latitude of the location"),
-      longitude: z.number().min(GEOGRAPHIC_LIMITS.LONGITUDE_MIN).max(GEOGRAPHIC_LIMITS.LONGITUDE_MAX).describe("Longitude of the location")
+      longitude: z.number().min(GEOGRAPHIC_LIMITS.LONGITUDE_MIN).max(GEOGRAPHIC_LIMITS.LONGITUDE_MAX).describe("Longitude of the location"),
+      siteClass: z.enum(["A", "B", "C", "D", "E"]).default("C").describe("ASCE 7 site class (soil type)"),
+      riskCategory: z.enum(["I", "II", "III", "IV"]).default("II").describe("ASCE 7 risk category of the structure")
     }
   },
-  async ({ latitude, longitude }) => {
+  async ({ latitude, longitude, siteClass, riskCategory }) => {
     try {
-      await usgsProvider.getSeismicHazard(latitude, longitude);
-      // This should never be reached due to the error thrown
+      const hazard = await usgsProvider.getSeismicHazard(latitude, longitude, { siteClass, riskCategory });
+      const fmt = (v: number | undefined, unit = "g") => (v === undefined ? "n/a" : `${v.toFixed(3)}${unit}`);
+
       return {
         content: [{
           type: "text",
-          text: "Unexpected error in seismic hazard assessment"
-        }]
+          text: `## Seismic Hazard Assessment (USGS Design Maps)
+
+**Location:** ${formatCoords(latitude, longitude, 4)}
+**Site Class:** ${hazard.siteClass ?? siteClass} | **Risk Category:** ${hazard.riskCategory ?? riskCategory}
+${hazard.metadata.edition ? `**Edition:** ${hazard.metadata.edition}` : ''}
+
+### Ground Motion Parameters
+- **PGA (MCEg):** ${fmt(hazard.pga)}
+- **Ss (0.2s MCEr):** ${fmt(hazard.ss)}
+- **S1 (1.0s MCEr):** ${fmt(hazard.s1)}
+- **SDS (0.2s design):** ${fmt(hazard.sds)}
+- **SD1 (1.0s design):** ${fmt(hazard.sd1)}
+- **Fa / Fv:** ${hazard.fa ?? 'n/a'} / ${hazard.fv ?? 'n/a'}
+- **TL:** ${hazard.tl ?? 'n/a'}s
+
+These are long-term, code-based design values (roughly 2% in 50 years). They describe how strong shaking could be, not when an earthquake will happen.
+
+**Data Source:** USGS Seismic Design Web Services`
+        }],
+        structuredContent: { ...hazard }
       };
     } catch (error) {
       return {
         content: [{
           type: "text",
-          text: `## Seismic Hazard Assessment
+          text: `Error retrieving seismic hazard for ${formatCoords(latitude, longitude, 4)}: ${(error as Error).message}
 
-**Location:** ${latitude.toFixed(4)}°N, ${Math.abs(longitude).toFixed(4)}°${longitude < 0 ? 'W' : 'E'}
-
-**Status:** Feature Not Available
-
-${(error as Error).message}
-
-### Alternative Resources:
-- USGS Earthquake Hazards Program: https://earthquake.usgs.gov/hazards/
-- USGS Design Maps: https://earthquake.usgs.gov/hazards/designmaps/
-- ShakeMaps available via get-usgs-shakemap tool`
-        }]
+The USGS Design Maps service only covers the United States and its territories. For global hazard, see the GEM Global Seismic Hazard Map: https://maps.openquake.org/`
+        }],
+        isError: true
       };
     }
   }

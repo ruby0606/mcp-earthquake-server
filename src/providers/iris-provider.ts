@@ -83,6 +83,11 @@ export interface WaveformOptions {
   quality?: "B" | "M" | "Q" | "R"; // Best, Medium, Quality controlled, Raw
 }
 
+/** Mean Earth radius-based conversion used by FDSN services (1 degree ≈ 111.195 km). */
+export function kmToDegrees(km: number): number {
+  return km / 111.195;
+}
+
 export class IrisDataProvider {
   private readonly baseUrl = "https://service.iris.edu";
   private readonly fdsnEvent = `${this.baseUrl}/fdsnws/event/1`;
@@ -100,13 +105,13 @@ export class IrisDataProvider {
         starttime: options.startTime,
         endtime: options.endTime,
         minmagnitude: options.minMagnitude.toString(),
-        ...(options.maxMagnitude && { maxmagnitude: options.maxMagnitude.toString() }),
-        ...(options.minDepth && { mindepth: options.minDepth.toString() }),
-        ...(options.maxDepth && { maxdepth: options.maxDepth.toString() }),
-        ...(options.latitude && { latitude: options.latitude.toString() }),
-        ...(options.longitude && { longitude: options.longitude.toString() }),
-        ...(options.maxRadius && { maxradius: options.maxRadius.toString() }),
-        ...(options.limit && { limit: options.limit.toString() }),
+        ...(options.maxMagnitude !== undefined && { maxmagnitude: options.maxMagnitude.toString() }),
+        ...(options.minDepth !== undefined && { mindepth: options.minDepth.toString() }),
+        ...(options.maxDepth !== undefined && { maxdepth: options.maxDepth.toString() }),
+        ...(options.latitude !== undefined && { latitude: options.latitude.toString() }),
+        ...(options.longitude !== undefined && { longitude: options.longitude.toString() }),
+        ...(options.maxRadius !== undefined && { maxradius: options.maxRadius.toString() }),
+        ...(options.limit !== undefined && { limit: options.limit.toString() }),
         orderby: "time-asc"
       });
 
@@ -192,16 +197,16 @@ export class IrisDataProvider {
         level: "channel",
         ...(options.network && { network: options.network }),
         ...(options.station && { station: options.station }),
-        ...(options.latitude && { latitude: options.latitude.toString() }),
-        ...(options.longitude && { longitude: options.longitude.toString() }),
-        ...(options.maxRadius && { maxradius: options.maxRadius.toString() }),
+        ...(options.latitude !== undefined && { latitude: options.latitude.toString() }),
+        ...(options.longitude !== undefined && { longitude: options.longitude.toString() }),
+        ...(options.maxRadius !== undefined && { maxradius: options.maxRadius.toString() }),
         ...(options.startTime && { starttime: options.startTime }),
         ...(options.endTime && { endtime: options.endTime }),
         ...(options.channel && { channel: options.channel }),
-        ...(options.minLatitude && { minlatitude: options.minLatitude.toString() }),
-        ...(options.maxLatitude && { maxlatitude: options.maxLatitude.toString() }),
-        ...(options.minLongitude && { minlongitude: options.minLongitude.toString() }),
-        ...(options.maxLongitude && { maxlongitude: options.maxLongitude.toString() })
+        ...(options.minLatitude !== undefined && { minlatitude: options.minLatitude.toString() }),
+        ...(options.maxLatitude !== undefined && { maxlatitude: options.maxLatitude.toString() }),
+        ...(options.minLongitude !== undefined && { minlongitude: options.minLongitude.toString() }),
+        ...(options.maxLongitude !== undefined && { maxlongitude: options.maxLongitude.toString() })
       });
 
       const response: AxiosResponse = await axios.get(`${this.fdsnStation}/query`, { params });
@@ -437,8 +442,9 @@ export class IrisDataProvider {
       ...options,
       latitude,
       longitude,
-      maxRadius: radiusKm,
-      minMagnitude: options.minMagnitude || 2.0
+      // FDSN `maxradius` is in DEGREES, not kilometers.
+      maxRadius: kmToDegrees(radiusKm),
+      minMagnitude: options.minMagnitude ?? 2.0
     };
 
     return await this.getEarthquakeCatalog(catalogOptions);
